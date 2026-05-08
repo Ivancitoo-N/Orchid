@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ORCHID — Multi-Agent Orchestrator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:     #06060f;
+  --bg2:    #0b0b18;
+  --bg3:    #101020;
+  --bg4:    #161628;
+  --border: rgba(255,255,255,0.07);
+  --border2: rgba(255,255,255,0.12);
+
+  --cyan:   #00e5ff;
+  --cyan2:  #00b8d4;
+  --green:  #00e676;
+  --amber:  #ffab00;
+  --red:    #ff5252;
+  --purple: #b388ff;
+
+  --text:      #b0bec5;
+  --text-dim:  #37474f;
+  --text-mid:  #607d8b;
+  --text-hi:   #eceff1;
+
+  --font-mono: 'IBM Plex Mono', monospace;
+  --font-ui:   'Syne', sans-serif;
+
+  --r: 8px;
+  --r2: 12px;
+}
+
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-mono); overflow: hidden; }
+
+/* ── SCANLINE TEXTURE ─────────────────────────────────── */
+body::before {
+  content: '';
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.04) 2px, rgba(0,0,0,0.04) 4px);
+}
+
+/* ── LAYOUT ──────────────────────────────────────────── */
+#app { display: flex; flex-direction: column; height: 100vh; position: relative; z-index: 1; }
+
+/* ── HEADER ──────────────────────────────────────────── */
+header {
+  display: flex; align-items: center; gap: 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg2);
+  flex-shrink: 0;
+}
+
+.logo {
+  font-family: var(--font-ui);
+  font-weight: 800; font-size: 20px;
+  color: var(--cyan);
+  letter-spacing: -0.5px;
+  display: flex; align-items: center; gap: 8px;
+  flex-shrink: 0;
+}
+
+.logo-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 10px var(--cyan);
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%,100% { opacity: 1; box-shadow: 0 0 10px var(--cyan); }
+  50%      { opacity: 0.4; box-shadow: 0 0 4px var(--cyan); }
+}
+
+#model-select {
+  background: var(--bg3); border: 1px solid var(--border2);
+  color: var(--cyan); font-family: var(--font-mono); font-size: 13px;
+  padding: 7px 12px; border-radius: var(--r); cursor: pointer;
+  outline: none; appearance: none; min-width: 160px;
+  flex-shrink: 0;
+}
+
+#model-select:focus { border-color: var(--cyan); }
+#model-select option { background: var(--bg3); color: var(--text-hi); }
+
+#task-input {
+  flex: 1;
+  background: var(--bg3); border: 1px solid var(--border2);
+  color: var(--text-hi); font-family: var(--font-mono); font-size: 13px;
+  padding: 8px 14px; border-radius: var(--r); outline: none;
+}
+
+#task-input:focus { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(0,229,255,0.1); }
+#task-input::placeholder { color: var(--text-dim); }
+
+#run-btn {
+  background: var(--cyan); color: #000;
+  font-family: var(--font-ui); font-weight: 700; font-size: 13px;
+  padding: 8px 24px; border-radius: var(--r); border: none; cursor: pointer;
+  letter-spacing: 0.5px; transition: all 0.2s; flex-shrink: 0;
+  text-transform: uppercase;
+}
+
+#run-btn:hover:not(:disabled) { background: #fff; box-shadow: 0 0 20px rgba(0,229,255,0.4); }
+#run-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.status-badge {
+  font-size: 11px; padding: 4px 10px; border-radius: 20px;
+  border: 1px solid var(--border2); color: var(--text-mid);
+  font-family: var(--font-mono); flex-shrink: 0;
+}
+
+.status-badge.running { border-color: var(--cyan); color: var(--cyan); }
+.status-badge.done    { border-color: var(--green); color: var(--green); }
+.status-badge.error   { border-color: var(--red); color: var(--red); }
+
+/* ── MAIN AREA ───────────────────────────────────────── */
+main {
+  display: flex; flex: 1; overflow: hidden;
+}
+
+/* ── PIPELINE CANVAS ─────────────────────────────────── */
+#pipeline {
+  flex: 1; overflow: auto; padding: 24px;
+  display: flex; flex-direction: column; gap: 20px;
+}
+
+#pipeline-header {
+  display: flex; align-items: center; gap: 12px;
+  font-family: var(--font-ui); font-size: 11px; font-weight: 600;
+  color: var(--text-dim); letter-spacing: 1.5px; text-transform: uppercase;
+}
+
+#pipeline-header::after {
+  content: ''; flex: 1; height: 1px; background: var(--border);
+}
+
+/* Orchestrator row */
+.orch-row {
+  display: flex; align-items: center; gap: 10px;
+}
+
+.orch-node {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg3); border: 1px solid var(--border2);
+  border-radius: var(--r2); padding: 12px 18px;
+  position: relative;
+}
+
+.orch-node.active { border-color: var(--purple); box-shadow: 0 0 0 1px rgba(179,136,255,0.2); }
+
+.orch-label {
+  font-family: var(--font-ui); font-weight: 600; font-size: 13px;
+  color: var(--text-hi);
+}
+
+.orch-sub { font-size: 11px; color: var(--text-mid); margin-top: 2px; }
+
+/* Phase strip */
+#phases-strip {
+  display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px;
+  flex: 1;
+}
+
+#phases-strip:empty::before {
+  content: 'Waiting for plan...';
+  color: var(--text-dim); font-size: 13px;
+  align-self: center;
+}
+
+.phase-col {
+  flex-shrink: 0; width: 220px;
+  background: var(--bg2); border: 1px solid var(--border);
+  border-radius: var(--r2); overflow: hidden;
+  display: flex; flex-direction: column;
+  animation: fade-in 0.3s ease;
+}
+
+@keyframes fade-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+.phase-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 8px;
+}
+
+.phase-num {
+  font-size: 10px; font-weight: 600;
+  background: var(--bg4); color: var(--text-mid);
+  border-radius: 4px; padding: 2px 6px;
+  border: 1px solid var(--border);
+}
+
+.phase-name {
+  font-family: var(--font-ui); font-weight: 600; font-size: 12px;
+  color: var(--text-hi); flex: 1;
+}
+
+.phase-status-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--text-dim); flex-shrink: 0;
+}
+
+.phase-col.active   .phase-status-dot { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: blink 1s ease-in-out infinite; }
+.phase-col.done     .phase-status-dot { background: var(--green); box-shadow: 0 0 8px var(--green); animation: none; }
+
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+.phase-agents { padding: 10px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+
+/* Agent card */
+.agent-card {
+  background: var(--bg3); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 10px 12px;
+  transition: all 0.3s ease;
+  position: relative; overflow: hidden;
+}
+
+.agent-card::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--text-dim); transition: background 0.3s;
+}
+
+.agent-card.created::before  { background: var(--cyan2); }
+.agent-card.working::before  { background: var(--cyan); animation: bar-glow 1.2s ease-in-out infinite; }
+.agent-card.done::before     { background: var(--green); }
+.agent-card.killed::before   { background: var(--amber); }
+
+@keyframes bar-glow {
+  0%,100% { box-shadow: 2px 0 8px var(--cyan); }
+  50%     { box-shadow: 2px 0 20px var(--cyan); }
+}
+
+.agent-card.working {
+  border-color: rgba(0,229,255,0.2);
+  background: rgba(0,229,255,0.03);
+}
+
+.agent-card.done   { border-color: rgba(0,230,118,0.15); }
+.agent-card.killed { opacity: 0.6; }
+
+.agent-role {
+  font-family: var(--font-ui); font-size: 12px; font-weight: 600;
+  color: var(--text-hi); margin-bottom: 3px;
+}
+
+.agent-task { font-size: 11px; color: var(--text-mid); line-height: 1.4; }
+
+.agent-state {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 10px; margin-top: 6px;
+  color: var(--text-dim);
+}
+
+.agent-card.created  .agent-state { color: var(--cyan2); }
+.agent-card.working  .agent-state { color: var(--cyan); }
+.agent-card.done     .agent-state { color: var(--green); }
+.agent-card.killed   .agent-state { color: var(--amber); }
+
+.spinner {
+  width: 10px; height: 10px; border-radius: 50%;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  animation: spin 0.7s linear infinite;
+  display: inline-block;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Connector arrows between orch/phases */
+.connector {
+  display: flex; align-items: center; color: var(--text-dim);
+  font-size: 18px; flex-shrink: 0; align-self: center;
+}
+
+/* ── LOG PANEL ───────────────────────────────────────── */
+#log-panel {
+  width: 310px; flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg2);
+  display: flex; flex-direction: column;
+}
+
+#log-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-ui); font-size: 11px; font-weight: 600;
+  color: var(--text-dim); letter-spacing: 1.5px; text-transform: uppercase;
+  display: flex; align-items: center; gap: 8px;
+}
+
+#log-entries {
+  flex: 1; overflow-y: auto; padding: 10px 0;
+  display: flex; flex-direction: column; gap: 2px;
+}
+
+#log-entries::-webkit-scrollbar { width: 4px; }
+#log-entries::-webkit-scrollbar-track { background: transparent; }
+#log-entries::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+.log-entry {
+  padding: 5px 14px; font-size: 11px; line-height: 1.5;
+  border-left: 2px solid transparent;
+  animation: slide-in 0.2s ease;
+}
+
+@keyframes slide-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; } }
+
+.log-entry .ts  { color: var(--text-dim); margin-right: 6px; }
+.log-entry .msg { color: var(--text); }
+
+.log-entry.info      { border-color: var(--text-dim); }
+.log-entry.plan      { border-color: var(--purple); }
+.log-entry.plan .msg { color: var(--purple); }
+.log-entry.spawn     { border-color: var(--cyan2); }
+.log-entry.spawn .msg{ color: var(--cyan2); }
+.log-entry.work      { border-color: var(--cyan); }
+.log-entry.work .msg { color: var(--cyan); }
+.log-entry.done      { border-color: var(--green); }
+.log-entry.done .msg { color: var(--green); }
+.log-entry.kill      { border-color: var(--amber); }
+.log-entry.kill .msg { color: var(--amber); }
+.log-entry.error     { border-color: var(--red); }
+.log-entry.error .msg{ color: var(--red); }
+
+/* ── BOTTOM OUTPUT PANEL ─────────────────────────────── */
+#output-panel {
+  position: relative; z-index: 1;
+  border-top: 1px solid var(--border);
+  background: var(--bg2);
+  max-height: 0; overflow: hidden;
+  transition: max-height 0.5s ease;
+}
+
+#output-panel.visible { max-height: 260px; }
+
+#output-inner {
+  padding: 16px 24px;
+  max-height: 260px; overflow-y: auto;
+}
+
+#output-inner::-webkit-scrollbar { width: 4px; }
+#output-inner::-webkit-scrollbar-thumb { background: var(--border2); }
+
+#output-label {
+  font-family: var(--font-ui); font-size: 11px; font-weight: 600;
+  color: var(--green); letter-spacing: 1.5px; text-transform: uppercase;
+  margin-bottom: 10px; display: flex; align-items: center; gap: 8px;
+}
+
+#output-label::before {
+  content: '';
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--green); box-shadow: 0 0 8px var(--green);
+}
+
+#output-text {
+  font-size: 12px; line-height: 1.7; color: var(--text-hi);
+  white-space: pre-wrap; word-break: break-word;
+}
+
+/* ── EMPTY STATE ─────────────────────────────────────── */
+#empty-state {
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; flex: 1; gap: 12px;
+  color: var(--text-dim); font-size: 13px;
+}
+
+#empty-state .bigicon {
+  font-size: 40px; opacity: 0.15;
+  font-family: var(--font-ui);
+}
+
+/* ── RESPONSIVE SCROLLBARS ──────────────────────────── */
+#pipeline::-webkit-scrollbar { height: 4px; width: 4px; }
+#pipeline::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+#phases-strip::-webkit-scrollbar { height: 4px; }
+#phases-strip::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── HEADER ── -->
+  <header>
+    <div class="logo">
+      <div class="logo-dot"></div>
+      ORCHID
+    </div>
+
+    <select id="model-select">
+      <option value="">Loading models…</option>
+    </select>
+
+    <input id="task-input" type="text"
+      placeholder="Describe the task for the agent pipeline…"
+      value="Write a comprehensive guide on how to grow tomatoes at home">
+
+    <button id="run-btn" onclick="startRun()">▶ Run</button>
+
+    <span id="status-badge" class="status-badge">idle</span>
+  </header>
+
+  <!-- ── MAIN ── -->
+  <main>
+
+    <!-- Pipeline canvas -->
+    <div id="pipeline">
+      <div id="pipeline-header">Pipeline</div>
+
+      <!-- Empty state -->
+      <div id="empty-state">
+        <div class="bigicon">◈</div>
+        <span>Enter a task and press Run to start the orchestration</span>
+      </div>
+
+      <!-- Orch + phases (hidden until run) -->
+      <div id="pipeline-live" style="display:none; flex-direction:column; gap:16px; flex:1;">
+        <!-- Orchestrator node -->
+        <div class="orch-row">
+          <div class="orch-node" id="orch-node">
+            <div>
+              <div class="orch-label">Orchestrator</div>
+              <div class="orch-sub" id="orch-sub">Initializing…</div>
+            </div>
+          </div>
+          <div class="connector">→</div>
+          <div class="orch-node" id="planner-node">
+            <div>
+              <div class="orch-label">project-planner</div>
+              <div class="orch-sub" id="planner-sub">Waiting…</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Phase columns -->
+        <div id="phases-strip"></div>
+      </div>
+    </div>
+
+    <!-- Log panel -->
+    <div id="log-panel">
+      <div id="log-header">
+        <span>Event Log</span>
+      </div>
+      <div id="log-entries"></div>
+    </div>
+
+  </main>
+
+  <!-- Output panel -->
+  <div id="output-panel">
+    <div id="output-inner">
+      <div id="output-label">Final Output</div>
+      <pre id="output-text"></pre>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── State ────────────────────────────────────────────
+let es = null;      // EventSource
+let running = false;
+let agentMap = {};  // agentId → DOM element
+
+// ── Init ─────────────────────────────────────────────
+async function loadModels() {
+  try {
+    const res = await fetch('/api/models');
+    const models = await res.json();
+    const sel = document.getElementById('model-select');
+    if (models.length === 0) {
+      sel.innerHTML = '<option value="">No models found — is Ollama running?</option>';
+      return;
+    }
+    sel.innerHTML = models
+      .map(m => `<option value="${m}">${m}</option>`)
+      .join('');
+
+    // Prefer llama3 or qwen variants by default
+    const pref = models.find(m => /llama3|qwen|mistral|gemma/i.test(m));
+    if (pref) sel.value = pref;
+
+  } catch {
+    document.getElementById('model-select').innerHTML =
+      '<option value="">Cannot reach server</option>';
+  }
+}
+
+loadModels();
+
+// ── Run ──────────────────────────────────────────────
+async function startRun() {
+  const task  = document.getElementById('task-input').value.trim();
+  const model = document.getElementById('model-select').value;
+  if (!task || !model || running) return;
+
+  running = true;
+  agentMap = {};
+  document.getElementById('run-btn').disabled = true;
+  setStatus('running');
+  resetUI();
+
+  try {
+    const res = await fetch('/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task, model }),
+    });
+    const { runId } = await res.json();
+    connectSSE(runId);
+  } catch (err) {
+    logEntry('error', `Failed to start: ${err.message}`);
+    setStatus('error');
+    running = false;
+    document.getElementById('run-btn').disabled = false;
+  }
+}
+
+// Enter key to run
+document.getElementById('task-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') startRun();
+});
+
+// ── SSE ──────────────────────────────────────────────
+function connectSSE(runId) {
+  if (es) es.close();
+  es = new EventSource(`/api/stream/${runId}`);
+
+  es.onmessage = e => {
+    const event = JSON.parse(e.data);
+    handleEvent(event);
+  };
+
+  es.onerror = () => {
+    if (running) {
+      logEntry('error', 'Connection lost');
+      setStatus('error');
+      running = false;
+      document.getElementById('run-btn').disabled = false;
+    }
+  };
+}
+
+// ── Event handler ────────────────────────────────────
+function handleEvent({ type, data, ts }) {
+  const time = new Date(ts).toLocaleTimeString('en', { hour12: false });
+
+  switch (type) {
+
+    case 'orchestrator:start':
+      logEntry('info', `▶ Starting · model: ${data.model}`);
+      document.getElementById('orch-sub').textContent = data.model;
+      document.getElementById('orch-node').classList.add('active');
+      break;
+
+    case 'planner:thinking':
+      logEntry('plan', '◈ Planner thinking...');
+      document.getElementById('planner-sub').textContent = 'Thinking…';
+      document.getElementById('planner-node').classList.add('active');
+      break;
+
+    case 'planner:done': {
+      const { plan } = data;
+      logEntry('plan', `◈ Plan ready — ${plan.phases.length} phases`);
+      document.getElementById('planner-sub').textContent = `${plan.phases.length} phases · ${plan.project_name}`;
+      document.getElementById('planner-node').classList.remove('active');
+      renderPhases(plan.phases);
+      break;
+    }
+
+    case 'phase:start':
+      logEntry('info', `→ Phase ${data.phase.id}: ${data.phase.name}`);
+      setPhaseActive(data.phase.id);
+      break;
+
+    case 'creator:spawning':
+      logEntry('spawn', `⊕ Spawning ${data.count} agents for phase ${data.phaseId}`);
+      break;
+
+    case 'agent:created':
+      logEntry('spawn', `⊕ [${data.role}] created`);
+      setAgentState(data.agentId, 'created');
+      break;
+
+    case 'agent:working':
+      logEntry('work', `● [${data.role}] working…`);
+      setAgentState(data.agentId, 'working');
+      break;
+
+    case 'agent:done':
+      logEntry('done', `✓ [${data.role}] done`);
+      setAgentState(data.agentId, 'done');
+      break;
+
+    case 'agent:killed':
+      logEntry('kill', `✕ [${data.role}] killed`);
+      setAgentState(data.agentId, 'killed');
+      break;
+
+    case 'phase:done':
+      logEntry('done', `✓ Phase ${data.phaseId} complete`);
+      setPhaseActive(data.phaseId, true);
+      break;
+
+    case 'orchestrator:consolidating':
+      logEntry('work', '◈ Consolidating all phases…');
+      document.getElementById('orch-node').classList.add('active');
+      break;
+
+    case 'pipeline:done':
+      logEntry('done', '✓ Pipeline complete');
+      showOutput(data.output);
+      setStatus('done');
+      running = false;
+      document.getElementById('run-btn').disabled = false;
+      document.getElementById('orch-node').classList.remove('active');
+      if (es) { es.close(); es = null; }
+      break;
+
+    case 'pipeline:error':
+      logEntry('error', `✗ Error: ${data.message}`);
+      setStatus('error');
+      running = false;
+      document.getElementById('run-btn').disabled = false;
+      if (es) { es.close(); es = null; }
+      break;
+  }
+}
+
+// ── UI helpers ───────────────────────────────────────
+
+function resetUI() {
+  document.getElementById('empty-state').style.display = 'none';
+  const live = document.getElementById('pipeline-live');
+  live.style.display = 'flex';
+  document.getElementById('phases-strip').innerHTML = '';
+  document.getElementById('log-entries').innerHTML = '';
+  document.getElementById('output-panel').classList.remove('visible');
+  document.getElementById('output-text').textContent = '';
+  document.getElementById('planner-sub').textContent = 'Waiting…';
+  document.getElementById('orch-sub').textContent = '';
+  document.getElementById('orch-node').classList.remove('active');
+  document.getElementById('planner-node').classList.remove('active');
+}
+
+function setStatus(s) {
+  const el = document.getElementById('status-badge');
+  el.className = `status-badge ${s}`;
+  el.textContent = s;
+}
+
+function renderPhases(phases) {
+  const strip = document.getElementById('phases-strip');
+  strip.innerHTML = '';
+  phases.forEach(phase => {
+    const col = document.createElement('div');
+    col.className = 'phase-col';
+    col.id = `phase-${phase.id}`;
+    col.innerHTML = `
+      <div class="phase-header">
+        <span class="phase-num">0${phase.id}</span>
+        <span class="phase-name">${phase.name}</span>
+        <span class="phase-status-dot"></span>
+      </div>
+      <div class="phase-agents" id="agents-${phase.id}"></div>
+    `;
+    strip.appendChild(col);
+
+    // Pre-render agent cards as pending
+    const agentsEl = col.querySelector(`#agents-${phase.id}`);
+    phase.agents.forEach((agent, idx) => {
+      const agentId = `ph${phase.id}-ag${idx}`;
+      const card = document.createElement('div');
+      card.className = 'agent-card pending';
+      card.id = `agent-${agentId}`;
+      card.innerHTML = `
+        <div class="agent-role">${agent.role}</div>
+        <div class="agent-task">${agent.task}</div>
+        <div class="agent-state">
+          <span class="state-icon">○</span>
+          <span class="state-label">pending</span>
+        </div>
+      `;
+      agentsEl.appendChild(card);
+      agentMap[agentId] = card;
+    });
+  });
+}
+
+function setAgentState(agentId, state) {
+  const card = agentMap[agentId];
+  if (!card) return;
+  card.className = `agent-card ${state}`;
+  const icon  = card.querySelector('.state-icon');
+  const label = card.querySelector('.state-label');
+
+  const stateConfig = {
+    created:  { icon: '◌', label: 'created' },
+    working:  { icon: '<span class="spinner"></span>', label: 'working' },
+    done:     { icon: '✓', label: 'done' },
+    killed:   { icon: '✕', label: 'released' },
+  };
+
+  const cfg = stateConfig[state] || { icon: '○', label: state };
+  icon.innerHTML  = cfg.icon;
+  label.textContent = cfg.label;
+}
+
+function setPhaseActive(phaseId, done = false) {
+  const col = document.getElementById(`phase-${phaseId}`);
+  if (!col) return;
+  col.className = `phase-col ${done ? 'done' : 'active'}`;
+}
+
+function showOutput(text) {
+  document.getElementById('output-text').textContent = text;
+  document.getElementById('output-panel').classList.add('visible');
+}
+
+function logEntry(cls, msg) {
+  const el = document.getElementById('log-entries');
+  const time = new Date().toLocaleTimeString('en', { hour12: false });
+  const div = document.createElement('div');
+  div.className = `log-entry ${cls}`;
+  div.innerHTML = `<span class="ts">${time}</span><span class="msg">${msg}</span>`;
+  el.appendChild(div);
+  el.scrollTop = el.scrollHeight;
+}
+</script>
+</body>
+</html>
